@@ -32,7 +32,7 @@ function PalletDetailsModal({ location, pallet, onClose, canRemove, onRemove }: 
   return (
     <div
       className="fixed inset-0 z-20 grid place-items-center bg-black/40 p-4"
-      onClick={onClose}
+      onClick={() => { if (!isRemoving) onClose() }}
     >
       <form
         role="dialog"

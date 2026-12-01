@@ -12,15 +12,11 @@ const INPUT_CLASS = 'w-full rounded-lg border border-black bg-white px-3 py-2 te
 
 interface PalletModalProps {
   location: string
-  routeLocations: string[]
-  routeSteps: number | null
-  routeRequested: boolean
-  onSubmitRequested: () => void
   onClose: () => void
   onCreated: (payload: PalletPayload) => void
 }
 
-function PalletModal({ location, routeLocations, routeSteps, routeRequested, onSubmitRequested, onClose, onCreated }: PalletModalProps) {
+function PalletModal({ location, onClose, onCreated }: PalletModalProps) {
   const [values, setValues] = useState<FormValues>(INITIAL_VALUES)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -38,8 +34,6 @@ function PalletModal({ location, routeLocations, routeSteps, routeRequested, onS
     event.preventDefault()
     setIsSubmitting(true)
     setError(null)
-    onSubmitRequested()
-
     const payload: PalletPayload = {
       barcode: values.barcode.trim(),
       item_name: values.itemName.trim(),
@@ -73,15 +67,6 @@ function PalletModal({ location, routeLocations, routeSteps, routeRequested, onS
         <h2 id="pallet-modal-title" className="text-xl font-semibold tracking-tight">
           Add pallet to {location}
         </h2>
-
-        {routeRequested && (routeSteps !== null ? (
-          <div role="status" className="rounded-lg bg-sky-50 p-3 text-xs text-sky-950">
-            <p className="font-semibold">Shortest round trip: {routeSteps} steps</p>
-            <p className="mt-1 break-words">{routeLocations.join(' -> ')}</p>
-          </div>
-        ) : (
-          <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">No clear round-trip path is available.</p>
-        ))}
 
         {FIELDS.map(({ name, label, type }, index) => (
           <label key={name} className="flex flex-col gap-1.5 text-sm font-medium">

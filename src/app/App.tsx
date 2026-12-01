@@ -1,8 +1,8 @@
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import AdminUsersPage from '../features/admin/AdminUsersPage'
 import AuditDashboard from '../features/audit/AuditDashboard'
-import { login } from '../features/auth/api'
+import { login, register } from '../features/auth/api'
 import type { LoggedInUser } from '../features/auth/types'
 import { getWarehouseSnapshot, releaseLocation, removePalletRequest, reserveLocation } from '../features/warehouse/api'
 import PalletDetailsModal from '../features/warehouse/components/PalletDetailsModal'
@@ -62,10 +62,12 @@ function PalletDashboard({
   const [statuses, setStatuses] = useState<Record<number, number>>({})
   const [activeCell, setActiveCell] = useState<number | null>(null)
   const [selectedPalletCell, setSelectedPalletCell] = useState<number | null>(null)
-  const [routeTargetCell, setRouteTargetCell] = useState<number | null>(null)
-  const [deliveryComplete, setDeliveryComplete] = useState(false)
+  const [truckPosition, setTruckPosition] = useState<number | null>(null)
+  const [highlightedRouteCells, setHighlightedRouteCells] = useState<ReadonlySet<number>>(new Set())
+  const [isTruckMoving, setIsTruckMoving] = useState(false)
   const [requestError, setRequestError] = useState<string | null>(null)
   const [isReserving, setIsReserving] = useState(false)
+  const truckTimer = useRef<number | null>(null)
 
   const filledCount = Object.values(statuses).filter((status) => status === 1).length
   const blockedCells = useMemo(
@@ -76,23 +78,53 @@ function PalletDashboard({
     ),
     [statuses],
   )
-  const route = useMemo(() => {
-    if (routeTargetCell === null) return null
+  const getTruckRoute = useCallback((destination: number) => {
     const blockedLocations = new Set(blockedCells)
-    blockedLocations.delete(routeTargetCell)
-    const outbound = findShortestRoute(ENTRY_INDEX, routeTargetCell, GRID_SIZE, blockedLocations)
-    const returnTrip = findShortestRoute(routeTargetCell, ENTRY_INDEX, GRID_SIZE, blockedLocations)
+    blockedLocations.delete(destination)
+    const outbound = findShortestRoute(ENTRY_INDEX, destination, GRID_SIZE, blockedLocations)
+    const returnTrip = findShortestRoute(destination, ENTRY_INDEX, GRID_SIZE, blockedLocations)
     if (!outbound || !returnTrip) return null
     return [...outbound, ...returnTrip.slice(1)]
-  }, [blockedCells, routeTargetCell])
-  const routeLocations = route?.map(getCellLabel) ?? []
+  }, [blockedCells])
+
+  const animateTruck = useCallback((truckRoute: number[], destination: number) => new Promise<void>((resolve) => {
+    if (truckTimer.current !== null) window.clearTimeout(truckTimer.current)
+    let step = 0
+    setIsTruckMoving(true)
+    setTruckPosition(truckRoute[0])
+    setHighlightedRouteCells(new Set(truckRoute))
+
+    const moveNext = () => {
+      if (step >= truckRoute.length - 1) {
+        setTruckPosition(truckRoute[truckRoute.length - 1])
+        truckTimer.current = window.setTimeout(() => {
+          setHighlightedRouteCells(new Set())
+          setIsTruckMoving(false)
+          truckTimer.current = null
+          resolve()
+        }, 1500)
+        return
+      }
+
+      step += 1
+      setTruckPosition(truckRoute[step])
+      const loadingAtPallet = truckRoute[step] === destination && step < truckRoute.length - 1
+      truckTimer.current = window.setTimeout(moveNext, loadingAtPallet ? 1000 : 450)
+    }
+
+    truckTimer.current = window.setTimeout(moveNext, 450)
+  }), [])
+
+  useEffect(() => () => {
+    if (truckTimer.current !== null) window.clearTimeout(truckTimer.current)
+  }, [])
 
   const closeModal = () => setActiveCell(null)
 
   const reserveCell = async (index: number) => {
-    if (!canOperate || isReserving) return
-    setRouteTargetCell(null)
-    setDeliveryComplete(false)
+    if (!canOperate || isReserving || isTruckMoving) return
+    setTruckPosition(null)
+    setHighlightedRouteCells(new Set())
     setRequestError(null)
     setIsReserving(true)
     const location = getCellLabel(index)
@@ -190,20 +222,20 @@ function PalletDashboard({
 
     setPallets((current) => ({ ...current, [activeCell]: payload }))
     setStatuses((current) => ({ ...current, [activeCell]: 1 }))
-    setDeliveryComplete(true)
+    const truckRoute = getTruckRoute(activeCell)
+    if (truckRoute) void animateTruck(truckRoute, activeCell)
+    else setRequestError('Pallet was saved, but the truck has no clear route to this location.')
     closeModal()
   }
 
-  const handlePalletSubmitRequested = () => {
-    if (activeCell === null) return
-    setRouteTargetCell(activeCell)
-    setDeliveryComplete(false)
-  }
-
   const removePallet = async (index: number) => {
-    if (index === ENTRY_INDEX) return
+    if (index === ENTRY_INDEX || isTruckMoving) return
+
+    const truckRoute = getTruckRoute(index)
+    if (!truckRoute) throw new Error('The truck has no clear route to this pallet and back to A1.')
 
     try {
+      await animateTruck(truckRoute, index)
       await removePalletRequest(getCellLabel(index))
     } catch (error) {
       setRequestError(error instanceof Error ? error.message : 'Unable to remove pallet')
@@ -244,20 +276,6 @@ function PalletDashboard({
               </li>
             ))}
           </ul>
-          {routeTargetCell !== null && (
-            <div className="rounded-xl border border-gray-300 p-3">
-              <h2 className="text-sm font-semibold">{deliveryComplete ? 'Truck trip complete' : 'Planned truck route'}</h2>
-              <p className="mt-1 text-xs text-gray-600">{deliveryComplete ? `Pallet delivered to ${getCellLabel(routeTargetCell)}.` : `From A1 to ${getCellLabel(routeTargetCell)} and back.`} The route is calculated locally.</p>
-              {route ? (
-                <div role="status" className="mt-3 rounded-lg bg-sky-50 p-2 text-xs text-sky-950">
-                  <p className="font-semibold">Shortest round trip · {route.length - 1} steps</p>
-                  <p className="mt-1 break-words">{routeLocations.join(' → ')}</p>
-                </div>
-              ) : (
-                <p role="status" className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">No clear round-trip path is available through the current empty locations.</p>
-              )}
-            </div>
-          )}
         </header>
 
         <div
@@ -268,8 +286,10 @@ function PalletDashboard({
           {Array.from({ length: TOTAL_CELLS }, (_, index) => {
             const status = statuses[index] ?? 0
             const label = getCellLabel(index)
-            const routePosition = route?.indexOf(index) ?? -1
-            const isOnRoute = routePosition >= 0
+            const isRouteHighlighted = highlightedRouteCells.has(index)
+            const truckDot = truckPosition === index && (
+              <span role="img" aria-label="Truck" title="Truck" className="absolute bottom-2 right-2 z-10 size-3 rounded-full border-2 border-white bg-black shadow-md motion-safe:animate-pulse" />
+            )
 
             const labelBadge = (
               <span className="absolute top-1.5 left-2 text-[11px] font-semibold text-black/70">
@@ -282,13 +302,13 @@ function PalletDashboard({
                 <div
                   key={index}
                   aria-label={`Cell ${label}: entry point`}
-                  className={`${CELL_BASE} ${CELL_COLORS.entry} text-white`}
+                  className={`${CELL_BASE} ${isRouteHighlighted ? 'bg-blue-500' : CELL_COLORS.entry} text-white`}
                 >
                   <span className="absolute top-1.5 left-2 text-[11px] font-semibold text-white/90">
                     {label}
                   </span>
                   <span className="text-xs font-semibold sm:text-sm">Entry</span>
-                  {isOnRoute && <span className="text-[10px] font-semibold text-white">Route start</span>}
+                  {truckDot}
                 </div>
               )
             }
@@ -307,12 +327,12 @@ function PalletDashboard({
                   key={index}
                   type="button"
                   onClick={() => void reserveCell(index)}
-                  disabled={isReserving}
+                  disabled={isReserving || isTruckMoving}
                   aria-label={`Reserve ${label} to add a pallet`}
-                  className={`${CELL_BASE} ${CELL_COLORS.empty} cursor-pointer hover:brightness-110 ${isOnRoute ? 'ring-4 ring-inset ring-sky-600' : ''} ${CELL_FOCUS}`}
+                  className={`${CELL_BASE} ${isRouteHighlighted ? 'bg-blue-500' : CELL_COLORS.empty} cursor-pointer hover:brightness-110 ${CELL_FOCUS}`}
                 >
                   {labelBadge}
-                  {isOnRoute && <span className="text-[10px] font-semibold text-sky-950">Step {routePosition}</span>}
+                  {truckDot}
                 </button>
               )
             }
@@ -323,11 +343,11 @@ function PalletDashboard({
                 <div
                   key={index}
                   aria-label={`Cell ${label}: locked`}
-                  className={`${CELL_BASE} ${CELL_COLORS.locked} ${isOnRoute ? 'ring-4 ring-inset ring-sky-600' : ''}`}
+                  className={`${CELL_BASE} ${isRouteHighlighted ? 'bg-blue-500' : CELL_COLORS.locked}`}
                 >
                   {labelBadge}
                   <span className="text-xs font-semibold sm:text-sm">Locked</span>
-                  {isOnRoute && index === routeTargetCell && <span className="text-[10px] font-semibold">Destination</span>}
+                  {truckDot}
                 </div>
               )
             }
@@ -339,10 +359,11 @@ function PalletDashboard({
                 type="button"
                 aria-label={`View pallet details for ${label}`}
                 onClick={() => setSelectedPalletCell(index)}
-                className={`${CELL_BASE} ${CELL_COLORS.filled} cursor-pointer hover:brightness-105 ${isOnRoute ? 'ring-4 ring-inset ring-sky-600' : ''} ${CELL_FOCUS}`}
+                disabled={isTruckMoving}
+                className={`${CELL_BASE} ${isRouteHighlighted ? 'bg-blue-500' : CELL_COLORS.filled} cursor-pointer hover:brightness-105 ${CELL_FOCUS}`}
               >
                 {labelBadge}
-                {isOnRoute && index === routeTargetCell && <span className="text-[10px] font-semibold text-black">{deliveryComplete ? 'Delivered' : 'Destination'}</span>}
+                {truckDot}
               </button>
             )
           })}
@@ -353,10 +374,6 @@ function PalletDashboard({
         <PalletModal
           key={activeCell}
           location={getCellLabel(activeCell)}
-          routeLocations={routeLocations}
-          routeSteps={route ? route.length - 1 : null}
-          routeRequested={routeTargetCell === activeCell}
-          onSubmitRequested={handlePalletSubmitRequested}
           onClose={cancelReservation}
           onCreated={handlePalletCreated}
         />
@@ -402,6 +419,9 @@ function App() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+  const [isCreatingAccount, setIsCreatingAccount] = useState(false)
+  const [newUserRole, setNewUserRole] = useState<'technician' | 'auditor'>('technician')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
@@ -434,6 +454,7 @@ function App() {
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError(null)
+    setSuccess(null)
     setIsSubmitting(true)
     try {
       const loggedInUser = await login(username.trim(), password)
@@ -449,6 +470,23 @@ function App() {
       setCurrentPath(destination)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError(null)
+    setSuccess(null)
+    setIsSubmitting(true)
+    try {
+      await register(username.trim(), password, newUserRole)
+      setPassword('')
+      setIsCreatingAccount(false)
+      setSuccess('Account created. Sign in with your name and password.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create account')
     } finally {
       setIsSubmitting(false)
     }
@@ -495,22 +533,35 @@ function App() {
 
   return (
     <main className="flex min-h-svh items-center justify-center bg-white p-4 text-black">
-      <form onSubmit={handleLogin} className="flex w-full max-w-md flex-col gap-4 rounded-2xl border border-black p-6">
+      <form onSubmit={isCreatingAccount ? handleRegister : handleLogin} className="flex w-full max-w-md flex-col gap-4 rounded-2xl border border-black p-6">
         <div>
-          <h1 className="text-2xl font-semibold">Sign in</h1>
-          <p className="mt-1 text-sm text-gray-600">Use your warehouse account.</p>
+          <h1 className="text-2xl font-semibold">{isCreatingAccount ? 'Create account' : 'Sign in'}</h1>
+          <p className="mt-1 text-sm text-gray-600">{isCreatingAccount ? 'Create a warehouse account to get started.' : 'Use your warehouse account.'}</p>
         </div>
         <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Username or User ID
+          {isCreatingAccount ? 'Name' : 'Name or User ID'}
           <input value={username} onChange={(event) => setUsername(event.target.value)} required autoComplete="username" className={INPUT_CLASS} />
         </label>
+        {isCreatingAccount && (
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Role type
+            <select value={newUserRole} onChange={(event) => setNewUserRole(event.target.value as 'technician' | 'auditor')} className={INPUT_CLASS}>
+              <option value="technician">Technician</option>
+              <option value="auditor">Auditor</option>
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1.5 text-sm font-medium">
           Password
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete="current-password" className={INPUT_CLASS} />
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={isCreatingAccount ? 8 : undefined} autoComplete={isCreatingAccount ? 'new-password' : 'current-password'} className={INPUT_CLASS} />
         </label>
         {error && <p role="alert" className="text-sm text-[#e5484d]">{error}</p>}
+        {success && <p role="status" className="text-sm text-green-800">{success}</p>}
         <button type="submit" disabled={isSubmitting} className="rounded-lg border border-black bg-black px-5 py-3 font-semibold text-white hover:not-disabled:bg-neutral-800 disabled:opacity-50">
-          {isSubmitting ? 'Signing in...' : 'Sign in'}
+          {isSubmitting ? (isCreatingAccount ? 'Creating account...' : 'Signing in...') : (isCreatingAccount ? 'Create account' : 'Sign in')}
+        </button>
+        <button type="button" disabled={isSubmitting} onClick={() => { setIsCreatingAccount((current) => !current); setError(null); setSuccess(null) }} className="text-sm font-semibold underline underline-offset-4 disabled:opacity-50">
+          {isCreatingAccount ? 'Already have an account? Sign in' : 'Create a new account'}
         </button>
       </form>
     </main>
