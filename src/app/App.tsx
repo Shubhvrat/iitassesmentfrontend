@@ -139,9 +139,11 @@ function PalletDashboard({
       setStatuses(updatedStatuses)
       setPallets(updatedPallets)
       setRequestError(null)
+      return true
     } catch (error) {
       console.error('Unable to refresh warehouse snapshot:', error)
       setRequestError(error instanceof Error ? error.message : 'Unable to refresh warehouse')
+      return false
     }
   }, [])
 
@@ -149,6 +151,7 @@ function PalletDashboard({
     let timerId: number | undefined
     let isStopped = false
     let isRefreshing = false
+    let pollDelay = 1000
 
     const poll = async () => {
       if (isStopped || isRefreshing) return
@@ -159,10 +162,11 @@ function PalletDashboard({
 
       isRefreshing = true
       try {
-        await fetchAllPallets()
+        const refreshed = await fetchAllPallets()
+        pollDelay = refreshed ? 1000 : Math.min(pollDelay * 2, 15000)
       } finally {
         isRefreshing = false
-        if (!isStopped) timerId = window.setTimeout(poll, 1000)
+        if (!isStopped) timerId = window.setTimeout(poll, pollDelay + Math.random() * 200)
       }
     }
 

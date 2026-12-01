@@ -81,7 +81,7 @@ async function getLocationStatus(location: string): Promise<number> {
 
 async function getWarehouseSnapshot(): Promise<WarehouseLocationSnapshot[]> {
   const response = await fetch(WAREHOUSE_SNAPSHOT_URL, {
-    headers: { ...authHeaders(), 'Cache-Control': 'no-cache' },
+    headers: authHeaders(),
     cache: 'no-store',
   })
   if (!response.ok) throw new Error(`Unable to refresh warehouse: ${response.status}`)
