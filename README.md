@@ -1,75 +1,40 @@
-# React + TypeScript + Vite
+# IIT Assessment Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React and TypeScript frontend for the warehouse assessment application. It includes sign-in and registration, warehouse pallet and location workflows, audit dashboards, and user administration.
 
-Currently, two official plugins are available:
+## Getting started
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Requirements: Node.js and npm.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```sh
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Vite prints the local development URL when the server starts. To create a production build, run `npm run build`.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## API setup
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+The frontend uses `VITE_API_BASE_URL` as its backend base URL. Copy `.env.example` to `.env.local` and set the URL for the backend you want to use:
 
+```env
+VITE_API_BASE_URL=https://iitassessmentbackend.onrender.com
 ```
+
+For a local backend, set it to `http://127.0.0.1:8000`. Restart the Vite dev server after changing the environment file. If the variable is omitted, the frontend defaults to the hosted backend URL above.
+
+Login and registration requests do not send a bearer token. Other API requests use the token saved in session storage after login. The frontend API clients are in `src/features/*/api.ts`; the shared base URL helper is in `src/api.ts`.
+
+## Project documentation
+
+- [Design and architecture](DESIGN.md)
+- [AI usage disclosure](AI_USAGE.md)
+
+## Available scripts
+
+- `npm run dev` — start the Vite development server.
+- `npm run build` — type-check and build the app.
+- `npm run lint` — run ESLint.
+- `npm run preview` — serve the production build locally.
+
+There is currently no `npm test` script or Playwright configuration in this repository.
